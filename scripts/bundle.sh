@@ -57,5 +57,6 @@ plutil -lint "$APP/Contents/Info.plist" >/dev/null
 codesign --force --deep --sign - --timestamp=none "$APP" >/dev/null
 codesign --verify --deep --strict "$APP"
 # Publish the freshly signed bundle at the project root as the download.
+rm -rf PowerTask.app
 ditto "$APP" PowerTask.app
 echo "Built $APP and PowerTask.app"
