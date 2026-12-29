@@ -1,15 +1,18 @@
 //! Native light macOS toolbar UI drawn with egui.
 //!
 //! The window is a real macOS window with a native light title bar. Its content
-//! is a compact six-button strip echoing TinyTask's original toolbar: the
-//! original icon artwork is preserved (smoothed for Retina), while captions use
-//! San Francisco, hover/pressed states and accent colors follow macOS.
-
-use std::sync::Arc;
+//! is a compact six-button strip: the original icon artwork is preserved
+//! (smoothed for Retina), while captions come from a tiny pre-rendered texture
+//! strip in San Francisco with hover/pressed states and accent colors that
+//! follow macOS.
+//!
+//! Everything drawn here is either a solid rectangle or an embedded texture —
+//! no egui text is laid out at runtime, so eframe is built without its default
+//! fonts and the process never holds a multi-megabyte font file in memory.
 
 use eframe::egui::{
-    self, Align2, Color32, ColorImage, Context, CornerRadius, CursorIcon, FontData, FontDefinitions,
-    FontFamily, FontId, Rect, Sense, TextureHandle, TextureOptions, Ui, pos2, vec2,
+    self, Color32, ColorImage, Context, CornerRadius, CursorIcon, Rect, Sense, TextureHandle,
+    TextureOptions, Ui, pos2, vec2,
 };
 
 use crate::assets;
@@ -19,14 +22,16 @@ pub const PAD_X: f32 = 8.0;
 pub const LABELED_H: f32 = 56.0;
 pub const COMPACT_H: f32 = 44.0;
 const LABEL_CENTER_Y: f32 = 43.5;
-const LABEL_SIZE: f32 = 11.0;
+/// Caption cell height in points (48 px at 2x); the strip is CELL_W x 24 pt.
+const CAPTION_H: f32 = 24.0;
+const CAPTION_TOP_Y: f32 = LABEL_CENTER_Y - CAPTION_H / 2.0;
 
 const BUTTON_COUNT: usize = 6;
 const ICON_CELL_W: f32 = 38.0;
 const ICON_CELL_H: f32 = 32.0;
 const ICON_LABELED_Y: f32 = 4.0;
 
-// Original TinyTask caption colors, sampled from the 1.77 toolbar bitmap.
+// Caption colors sampled from the original toolbar bitmap.
 const COLOR_NEUTRAL_LABEL: Color32 = Color32::from_rgb(29, 29, 31);
 const COLOR_REC_LABEL: Color32 = Color32::from_rgb(0, 102, 214);
 const COLOR_PLAY_LABEL: Color32 = Color32::from_rgb(31, 122, 54);
@@ -42,51 +47,55 @@ pub fn content_size(show_labels: bool) -> egui::Vec2 {
 }
 
 pub struct Textures {
-    /// 4x, alpha-keyed strip of the seven original icon cells (no pixel captions).
+    /// 4x, alpha-keyed strip of the seven icon cells (no captions baked in).
     pub icons_hi: TextureHandle,
+    /// 2x strip of the seven caption cells (white glyph coverage, tinted on draw).
+    pub captions: TextureHandle,
 }
 
 impl Textures {
     pub fn new(ctx: &Context) -> Self {
         let icons_hi = ctx.load_texture(
-            "powertask-original-icons-4x",
+            "powertask-toolbar-icons-4x",
             ColorImage::from_rgba_unmultiplied(
                 [assets::TOOLBAR_ICONS_4X_W, assets::TOOLBAR_ICONS_4X_H],
                 assets::TOOLBAR_ICONS_4X_RGBA,
             ),
             TextureOptions::LINEAR,
         );
-        Self { icons_hi }
+        let captions = ctx.load_texture(
+            "powertask-captions-2x",
+            ColorImage::from_rgba_unmultiplied(
+                [assets::CAPTIONS_2X_W, assets::CAPTIONS_2X_H],
+                assets::CAPTIONS_2X_RGBA,
+            ),
+            TextureOptions::LINEAR,
+        );
+        Self { icons_hi, captions }
     }
 }
 
-pub fn install_fonts(ctx: &Context) {
-    let mut fonts = FontDefinitions::default();
-    // San Francisco is the macOS system typeface. Load it at runtime instead of
-    // redistributing Apple's font; fall back to egui's bundled face if missing.
-    for path in [
-        "/System/Library/Fonts/SFNS.ttf",
-        "/System/Library/Fonts/Supplemental/Arial.ttf",
-    ] {
-        if let Ok(bytes) = std::fs::read(path) {
-            fonts
-                .font_data
-                .insert("mac-system".to_owned(), Arc::new(FontData::from_owned(bytes)));
-            if let Some(family) = fonts.families.get_mut(&FontFamily::Proportional) {
-                family.insert(0, "mac-system".to_owned());
-            }
-            if let Some(family) = fonts.families.get_mut(&FontFamily::Monospace) {
-                family.insert(0, "mac-system".to_owned());
-            }
-            break;
-        }
-    }
-    ctx.set_fonts(fonts);
-    // The app is deliberately light themed, like the original TinyTask.
+/// Applies the app's light theme. The toolbar uses no runtime text, so there
+/// are no fonts to install.
+pub fn install_theme(ctx: &Context) {
     ctx.set_theme(egui::ThemePreference::Light);
     ctx.all_styles_mut(|style| {
         style.animation_time = 0.0;
     });
+}
+
+fn caption_uv(col: usize) -> ([f32; 2], [f32; 2]) {
+    // Each caption cell is CELL_W points wide, rasterised at 2x.
+    let cells = assets::CAPTIONS_2X_W as f32 / (CELL_W * 2.0);
+    let c = col as f32;
+    ([c / cells, 0.0], [(c + 1.0) / cells, 1.0])
+}
+
+fn icon_uv(col: usize) -> ([f32; 2], [f32; 2]) {
+    let iw = assets::TOOLBAR_ICONS_4X_W as f32;
+    let cell_px = ICON_CELL_W * 4.0;
+    let sx = col as f32 * cell_px;
+    ([sx / iw, 0.0], [(sx + cell_px) / iw, 1.0])
 }
 
 /// Draws the whole window content (the compact toolbar strip) and returns the
@@ -144,8 +153,8 @@ pub fn show_toolbar(
             painter.rect_filled(bg_rect, CornerRadius::same(8), tint);
         }
 
-        // Original TinyTask icon cell (smoothed 4x artwork, linear filtered).
-        // Cell 6 is the original red *Rec* artwork shown while recording.
+        // Icon cell (smoothed 4x artwork, linear filtered). Cell 6 is the red
+        // *Rec* artwork shown while recording.
         let col = if recording_cell { 6 } else { i };
         let icon_y = if show_labels {
             cell.min.y + ICON_LABELED_Y
@@ -156,32 +165,34 @@ pub fn show_toolbar(
             pos2(cell.center().x - ICON_CELL_W / 2.0, icon_y),
             vec2(ICON_CELL_W, ICON_CELL_H),
         );
-        let iw = assets::TOOLBAR_ICONS_4X_W as f32;
-        let sx = col as f32 * ICON_CELL_W * 4.0;
-        let uv = Rect::from_min_max(
-            pos2(sx / iw, 0.0),
-            pos2((sx + ICON_CELL_W * 4.0) / iw, 1.0),
+        let (uv_min, uv_max) = icon_uv(col);
+        painter.image(
+            textures.icons_hi.id(),
+            dest,
+            Rect::from_min_max(pos2(uv_min[0], uv_min[1]), pos2(uv_max[0], uv_max[1])),
+            Color32::WHITE,
         );
-        painter.image(textures.icons_hi.id(), dest, uv, Color32::WHITE);
 
         if show_labels {
-            let (label, color) = if recording_cell {
-                ("*Rec*", COLOR_RECORDING_LABEL)
+            let (col, color) = if recording_cell {
+                (6, COLOR_RECORDING_LABEL)
             } else {
-                match i {
-                    0 => ("Open", COLOR_NEUTRAL_LABEL),
-                    1 => ("Save", COLOR_NEUTRAL_LABEL),
-                    2 => ("Rec", COLOR_REC_LABEL),
-                    3 => ("Play", COLOR_PLAY_LABEL),
-                    4 => ("Export", COLOR_NEUTRAL_LABEL),
-                    _ => ("Settings", COLOR_NEUTRAL_LABEL),
-                }
+                let color = match i {
+                    2 => COLOR_REC_LABEL,
+                    3 => COLOR_PLAY_LABEL,
+                    _ => COLOR_NEUTRAL_LABEL,
+                };
+                (i, color)
             };
-            painter.text(
-                pos2(cell.center().x, cell.min.y + LABEL_CENTER_Y),
-                Align2::CENTER_CENTER,
-                label,
-                FontId::proportional(LABEL_SIZE),
+            let dest = Rect::from_min_size(
+                pos2(cell.min.x, cell.min.y + CAPTION_TOP_Y),
+                vec2(CELL_W, CAPTION_H),
+            );
+            let (uv_min, uv_max) = caption_uv(col);
+            painter.image(
+                textures.captions.id(),
+                dest,
+                Rect::from_min_max(pos2(uv_min[0], uv_min[1]), pos2(uv_max[0], uv_max[1])),
                 color,
             );
         }
@@ -191,4 +202,46 @@ pub fn show_toolbar(
         }
     }
     clicked
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn caption_uvs_cover_the_seven_cells() {
+        for col in 0..7 {
+            let (a, b) = caption_uv(col);
+            assert!((b[0] - a[0] - 1.0 / 7.0).abs() < 1e-6, "col {col}");
+            assert_eq!(a[1], 0.0);
+            assert_eq!(b[1], 1.0);
+        }
+        assert_eq!(caption_uv(0).0[0], 0.0);
+        assert_eq!(caption_uv(6).1[0], 1.0);
+    }
+
+    #[test]
+    fn embedded_assets_have_expected_dimensions() {
+        assert_eq!(
+            assets::TOOLBAR_ICONS_4X_RGBA.len(),
+            assets::TOOLBAR_ICONS_4X_W * assets::TOOLBAR_ICONS_4X_H * 4
+        );
+        assert_eq!(
+            assets::CAPTIONS_2X_RGBA.len(),
+            assets::CAPTIONS_2X_W * assets::CAPTIONS_2X_H * 4
+        );
+        // 7 caption cells exactly CELL_W wide at 2x.
+        assert_eq!(assets::CAPTIONS_2X_W as f32, CELL_W * 7.0 * 2.0);
+        // 7 icon cells exactly ICON_CELL_W * 4 wide.
+        assert_eq!(assets::TOOLBAR_ICONS_4X_W as f32, ICON_CELL_W * 7.0 * 4.0);
+        assert_eq!(assets::TOOLBAR_ICONS_4X_H as f32, ICON_CELL_H * 4.0);
+    }
+
+    #[test]
+    fn toolbar_geometry_stays_consistent() {
+        assert_eq!(content_size(true), vec2(292.0, 56.0));
+        assert_eq!(content_size(false), vec2(292.0, 44.0));
+        // Caption centre matches the caption baseline used by the artwork.
+        assert_eq!(CAPTION_TOP_Y + CAPTION_H / 2.0, LABEL_CENTER_Y);
+    }
 }

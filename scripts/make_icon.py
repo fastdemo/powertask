@@ -3,9 +3,10 @@
 
 Source:  assets/PowerTask.icon/Assets/Image.png  (1024x1024 canvas whose 570px
          tile sits in the middle; the user-supplied artwork).
-Outputs: assets/AppIcon.png   1024x1024 master on Apple's standard macOS icon
-                               grid (824px tile, 100px margins, soft shadow)
-         assets/AppIcon.icns  full multi-resolution Apple icon (16..1024 px)
+Outputs: assets/AppIcon.png      1024x1024 master on Apple's standard macOS icon
+                                  grid (824px tile, 100px margins, soft shadow)
+         assets/AppIcon.icns     full multi-resolution Apple icon (16..1024 px)
+         assets/AppIcon-256.png  256px PNG used for the live Dock icon
 
 The opaque tile lands at 824x824 on a 1024x1024 canvas, exactly matching the
 grid used by Apple's own macOS icons (Calculator, Notes, ...).
@@ -24,6 +25,7 @@ import numpy as np
 ROOT = Path(__file__).resolve().parent.parent
 SRC = ROOT / "assets" / "PowerTask.icon" / "Assets" / "Image.png"
 OUT_PNG = ROOT / "assets" / "AppIcon.png"
+OUT_DOCK_PNG = ROOT / "assets" / "AppIcon-256.png"
 OUT_ICNS = ROOT / "assets" / "AppIcon.icns"
 ICONSET = ROOT / "build" / "PowerTask.iconset"
 
@@ -83,6 +85,13 @@ def main() -> int:
 
     subprocess.run(["iconutil", "-c", "icns", str(ICONSET), "-o", str(OUT_ICNS)], check=True)
 
+    # 256 px master used for the runtime Dock icon (eframe viewport icon /
+    # NSImage from PNG data). macOS never draws Dock or app-switcher icons
+    # larger than 128 pt = 256 px on Retina displays, so this stays crisp while
+    # keeping the embedded asset and decoded bitmap as small as possible.
+    dock = canvas.resize((256, 256), Image.Resampling.LANCZOS)
+    dock.save(OUT_DOCK_PNG, optimize=True)
+
     alpha = np.array(canvas.getchannel("A"))
     ys, xs = np.where(alpha >= 128)
     w, h = int(xs.max() + 1 - xs.min()), int(ys.max() + 1 - ys.min())
@@ -91,6 +100,7 @@ def main() -> int:
         print(f"unexpected tile size: expected {TILE}x{TILE}", file=sys.stderr)
         return 1
     print(f"icns:   {OUT_ICNS} ({OUT_ICNS.stat().st_size} bytes)")
+    print(f"dock:   {OUT_DOCK_PNG} (256x256, {OUT_DOCK_PNG.stat().st_size} bytes)")
     return 0
 
 

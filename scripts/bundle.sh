@@ -30,8 +30,8 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
     <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
     <key>CFBundleName</key><string>PowerTask</string>
     <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleShortVersionString</key><string>1.77</string>
-    <key>CFBundleVersion</key><string>1.77</string>
+    <key>CFBundleShortVersionString</key><string>1.0.0</string>
+    <key>CFBundleVersion</key><string>1.0.0</string>
     <key>CFBundleDocumentTypes</key>
     <array>
         <dict>
@@ -48,7 +48,7 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
     <key>LSApplicationCategoryType</key><string>public.app-category.utilities</string>
     <key>LSMinimumSystemVersion</key><string>11.0</string>
     <key>NSHighResolutionCapable</key><true/>
-    <key>NSHumanReadableCopyright</key><string>PowerTask — native macOS fork of TinyTask 1.77. Original TinyTask © 2019.</string>
+    <key>NSHumanReadableCopyright</key><string>PowerTask — a powerful macro recorder for macOS, written in Rust.</string>
     <key>NSPrincipalClass</key><string>NSApplication</string>
 </dict>
 </plist>

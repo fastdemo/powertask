@@ -17,10 +17,10 @@ use objc2::{AllocAnyThread, ClassType, DefinedClass, define_class, ffi, msg_send
 use objc2_app_kit::{
     NSAlert, NSAlertFirstButtonReturn, NSAlertSecondButtonReturn, NSAlertStyle, NSAppearance,
     NSAppearanceNameAqua, NSApplication, NSColor, NSControlStateValueOff, NSControlStateValueOn,
-    NSEvent, NSEventModifierFlags, NSImage, NSMenu, NSMenuItem, NSModalResponse, NSTextField,
+    NSEvent, NSEventModifierFlags, NSMenu, NSMenuItem, NSModalResponse, NSTextField,
     NSTitlebarSeparatorStyle,
 };
-use objc2_foundation::{MainThreadMarker, NSData, NSInteger, NSPoint, NSRect, NSSize, NSString};
+use objc2_foundation::{MainThreadMarker, NSInteger, NSPoint, NSRect, NSSize, NSString};
 
 // ---------------------------------------------------------------------------
 // Target/action bridge
@@ -84,26 +84,8 @@ pub fn force_light_appearance() {
     }
 }
 
-/// Sets the multi-resolution PowerTask icon as the Dock / application icon.
-///
-/// A bundled `PowerTask.app` already picks up `Contents/Resources/PowerTask.icns`
-/// through `CFBundleIconFile`; installing the same embedded `.icns` at runtime
-/// also gives dev builds (`cargo run`, raw binaries, `cargo test` harnesses)
-/// the real high-resolution Dock icon instead of the generic executable icon.
-pub fn install_app_icon() {
-    let Some(mtm) = MainThreadMarker::new() else { return };
-    let app = NSApplication::sharedApplication(mtm);
-    let data = NSData::with_bytes(crate::assets::APP_ICON_ICNS);
-    // NSImage decodes every representation in the .icns (16..1024 px), so the
-    // Dock can pick the exact bitmap it needs on Retina and non-Retina displays.
-    if let Some(image) = NSImage::initWithData(mtm.alloc(), &data) {
-        // Safety: called on the main thread (MainThreadMarker) as AppKit requires.
-        unsafe { app.setApplicationIconImage(Some(&image)) };
-    }
-}
-
-/// Half of the user's configured double-click interval, matching TinyTask's
-/// `GetDoubleClickTime() / 2` pause after a pass that replayed a left click.
+/// Half of the user's configured double-click interval, used as the pause
+/// after a playback pass that replayed a left click.
 pub fn double_click_cooldown() -> std::time::Duration {
     let secs = NSEvent::doubleClickInterval();
     let ms = if secs.is_finite() && secs > 0.0 {
@@ -465,8 +447,8 @@ fn build_preferences_menu(mtm: MainThreadMarker, target: &MenuTarget, s: &MacMen
     add_item(&menu, target, mtm, "Always on Top", CMD_TOPMOST, s.topmost);
     add_item(&menu, target, mtm, "Show Button Labels", CMD_SHOW_LABELS, s.show_labels);
     add_separator(&menu, mtm);
-    add_item(&menu, target, mtm, "Original TinyTask Website", CMD_WEBSITE, false);
-    add_item(&menu, target, mtm, "About PowerTask 1.77", CMD_ABOUT, false);
+    add_item(&menu, target, mtm, "PowerTask GitHub", CMD_WEBSITE, false);
+    add_item(&menu, target, mtm, "About PowerTask", CMD_ABOUT, false);
     menu
 }
 
@@ -584,7 +566,7 @@ pub fn install_main_menu(target: &MenuTarget, s: &MacMenuState) {
     file.addItem(&make_key_item(
         mtm,
         target,
-        "Export TinyTask Program (.exe)\u{2026}",
+        "Export Windows Program (.exe)\u{2026}",
         CMD_EXPORT_EXE,
         "e",
         NSEventModifierFlags::Command,
@@ -656,8 +638,8 @@ pub fn install_main_menu(target: &MenuTarget, s: &MacMenuState) {
 
     // Help
     let help = add_submenu(&main, mtm, "Help");
-    add_item(&help, target, mtm, "Original TinyTask Website", CMD_WEBSITE, false);
-    add_item(&help, target, mtm, "About PowerTask 1.77", CMD_ABOUT, false);
+    add_item(&help, target, mtm, "PowerTask GitHub", CMD_WEBSITE, false);
+    add_item(&help, target, mtm, "About PowerTask", CMD_ABOUT, false);
 
     app.setMainMenu(Some(&main));
 }

@@ -1,9 +1,8 @@
 //! macOS global input capture and synthesis via Quartz Event Services.
 //!
-//! TinyTask on Windows polls `GetAsyncKeyState`/`GetCursorPos` every 10 ms for
-//! recording, and replays with `keybd_event`/`mouse_event`. We use the direct
-//! Quartz equivalents: `CGEventSourceKeyState`/`CGEventSourceButtonState` and
-//! `CGEventCreate*Event` + `CGEventPost` at the HID tap.
+//! PowerTask polls `CGEventSourceKeyState`/`CGEventSourceButtonState` and the
+//! cursor position every 10 ms for recording, and replays with synthetic
+//! events posted at the HID tap via `CGEventCreate*Event` + `CGEventPost`.
 
 #![allow(non_upper_case_globals)]
 
@@ -214,7 +213,7 @@ pub fn listen_access() -> bool {
     unsafe { CGPreflightListenEventAccess() }
 }
 
-/// Requests the two macOS privacy grants TinyTask needs: Accessibility (to post
+/// Requests the two macOS privacy grants PowerTask needs: Accessibility (to post
 /// synthetic input) and Input Monitoring (to read global key state).
 /// Returns `(post_access, listen_access)` after attempting the requests.
 pub fn request_permissions(prompt: bool) -> (bool, bool) {
@@ -234,9 +233,9 @@ pub fn request_permissions(prompt: bool) -> (bool, bool) {
 }
 
 /// Mac virtual key code -> Windows virtual-key code, for `.rec` compatibility.
-/// Values follow the US layout, matching what TinyTask records from Windows
-/// virtual keys. Retained as the canonical table for the reverse lookup and
-/// checked for completeness by unit tests.
+/// Values follow the US layout, mapping native macOS key codes to Windows
+/// virtual-key codes. Retained as the canonical table for the reverse lookup
+/// and checked for completeness by unit tests.
 #[allow(dead_code)]
 pub const MAC_TO_VK: &[(u16, u16)] = &[
     (0x00, 0x41), // A
@@ -484,7 +483,7 @@ pub fn vk_to_mac(vk: u16) -> Option<u16> {
 }
 
 /// Windows PS/2 Set-1 scan code for a virtual key, matching `MapVirtualKeyA(vk, 0)`
-/// on a US layout. TinyTask 1.77 encodes key events on disk as
+/// on a US layout. Legacy `.rec` files encode key events as
 /// `wparam = (scan << 8) | vk` and `lparam = scan`; `0` means no scan code.
 pub fn vk_scan_code(vk: u16) -> u8 {
     match vk {
@@ -609,7 +608,7 @@ pub fn vk_scan_code(vk: u16) -> u8 {
     }
 }
 
-/// Encodes a key event the way TinyTask 1.77 stores it in `.rec` files:
+/// Encodes a key event the way legacy `.rec` files store it:
 /// `wparam = (scan << 8) | vk` and `lparam = scan`.
 pub fn key_event_words(vk: u16) -> (u32, u32) {
     let scan = vk_scan_code(vk) as u32;
@@ -647,15 +646,15 @@ pub fn hotkey_is_down(choice: Option<HotkeyChoice>, is_playback: bool) -> bool {
     }
 }
 
-// TinyTask stops playback on the PC {PAUSE} (VK 0x13 -> F15, Mac 0x71) and
-// {ScrollLock} (VK 0x91 -> F14, Mac 0x6B) keys. On Mac keyboards Escape is the
-// universal, always-available stand-in for those missing keys.
+// Playback stops on the PC {PAUSE} (VK 0x13 -> F15, Mac 0x71) and {ScrollLock}
+// (VK 0x91 -> F14, Mac 0x6B) keys. On Mac keyboards Escape is the universal,
+// always-available stand-in for those missing keys.
 const KEY_ESCAPE: u16 = 0x35;
 
 /// True when the user asked to stop playback. A synthetic Escape that is part
 /// of the macro being replayed must not stop the playback, so Escape is only
 /// honored while PowerTask itself is not holding Escape down; F14/F15 (Pause /
-/// Scroll Lock equivalents from TinyTask) always stop.
+/// Scroll Lock keys) always stop.
 pub fn stop_key_pressed(synthetic_escape_held: bool) -> bool {
     (key_down(KEY_ESCAPE) && !synthetic_escape_held) || key_down(0x71) || key_down(0x6B)
 }
@@ -780,9 +779,9 @@ impl SynthState {
         }
     }
 
-    /// Mirrors the key/mouse release pass TinyTask runs before starting or
-    /// stopping playback. We only release synthetic state we posted so we never
-    /// corrupt a physically held key.
+    /// Releases synthetic keys and mouse buttons before starting or stopping
+    /// playback. Only state that PowerTask itself posted is released, so a
+    /// physically held key is never corrupted.
     pub fn release_synthetic(&mut self) {
         // Regular keys first (e.g. a letter still held when playback is
         // stopped mid-macro or the app quits), then the modifier flags.
@@ -864,7 +863,7 @@ pub fn tick_now(origin: std::time::Instant) -> u32 {
     origin.elapsed().as_millis() as u32
 }
 
-/// Applies TinyTask's speed math to the gap before the next event:
+/// Applies the playback speed multiplier to the gap before the next event:
 /// 1 = half speed, 0 = 1x, >1 = divide, 100+ = fast-forward path (handled by caller).
 pub fn adjusted_delay_ms(delta_ms: u32, speed: i32) -> u32 {
     if speed >= 100 {
@@ -890,7 +889,7 @@ mod tests {
         assert_eq!(adjusted_delay_ms(10, 2), 5);
         assert_eq!(adjusted_delay_ms(10, 8), 1);
         assert_eq!(adjusted_delay_ms(10, 100), 1);
-        // TinyTask's timer never fires instantly; zero gaps clamp to 1 ms.
+        // Playback timers never fire instantly; zero gaps clamp to 1 ms.
         assert_eq!(adjusted_delay_ms(0, 0), 1);
         assert_eq!(adjusted_delay_ms(1, 1), 2);
         assert_eq!(adjusted_delay_ms(u32::MAX, 1), u32::MAX);
@@ -933,12 +932,12 @@ mod tests {
     }
 
     #[test]
-    fn key_events_use_tinytask_scan_code_encoding() {
+    fn key_events_use_scan_code_encoding() {
         // 'A' (VK 0x41): scan 0x1E -> wparam 0x1E41, lparam 0x1E.
         assert_eq!(key_event_words(0x41), (0x1E41, 0x1E));
         // Return: scan 0x1C.
         assert_eq!(key_event_words(0x0D), (0x1C0D, 0x1C));
-        // Left shift (skipped by TinyTask): scan 0x2A.
+        // Left shift (skipped when recording and replaying): scan 0x2A.
         assert_eq!(key_event_words(0xA0), (0x2AA0, 0x2A));
         // Unknown VKs still keep their low byte as the virtual key.
         assert_eq!(key_event_words(0xFE), (0x00FE, 0));

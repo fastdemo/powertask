@@ -7,8 +7,8 @@ pub const WM_RBUTTONDOWN: u32 = 0x0204;
 pub const WM_RBUTTONUP: u32 = 0x0205;
 
 
-/// The exact 20-byte on-disk event record used by TinyTask 1.77 `.rec` files
-/// and compiled executables.
+/// The exact 20-byte on-disk event record used by `.rec` files and compiled
+/// Windows executables.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Event {
@@ -94,7 +94,7 @@ impl HotkeyChoice {
 
 }
 
-/// Equivalent of the C `atoi` used by TinyTask (wrapping 32-bit arithmetic).
+/// C `atoi` semantics (wrapping 32-bit arithmetic), used for numeric prompt input.
 pub fn parse_atoi(s: &str) -> i32 {
     let b = s.as_bytes();
     let mut i = 0;

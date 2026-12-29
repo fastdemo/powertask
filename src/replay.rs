@@ -24,7 +24,7 @@ fn sleep_interruptible(ms: u64, synth: &SynthState) {
 }
 
 /// Runs a compiled standalone recording without showing any window, mirroring
-/// the hidden replay loop of a TinyTask-compiled Windows executable.
+/// the hidden replay loop of a compiled Windows macro program.
 pub fn run_compiled_replay(rec: &CompiledRecording) -> i32 {
     if rec.events.is_empty() {
         return 0;

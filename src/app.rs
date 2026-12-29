@@ -28,6 +28,7 @@ use crate::ui;
 const TIMER_STATUS_MS: u64 = 50;
 const TIMER_RECORD_MS: u64 = 10;
 const TIMER_PLAYBACK_START_MS: u64 = 25;
+const WEBSITE_URL: &str = "https://github.com/fastdemo/powertask";
 
 const CMD_OPEN: u16 = 0x8000;
 const CMD_SAVE: u16 = 0x8001;
@@ -176,9 +177,8 @@ pub struct PowerTaskApp {
 
 impl PowerTaskApp {
     pub fn new(cc: &eframe::CreationContext<'_>, init: AppInit) -> Self {
-        ui::install_fonts(&cc.egui_ctx);
+        ui::install_theme(&cc.egui_ctx);
         macos::force_light_appearance();
-        macos::install_app_icon();
         // Finder "Open With" / drag-to-icon deliver .rec files via the app
         // delegate; hook it once the NSApplication delegate exists.
         macos::install_open_documents_handler();
@@ -483,10 +483,7 @@ impl PowerTaskApp {
     // ------------------------------------------------------------ permissions
 
     fn permissions_available(&mut self, need_listen: bool) -> bool {
-        if std::env::var_os("POWERTASK_SKIP_PERMISSIONS").is_some()
-            || std::env::var_os("TINYTASK_SKIP_PERMISSIONS").is_some()
-            || self.capture.is_some()
-        {
+        if std::env::var_os("POWERTASK_SKIP_PERMISSIONS").is_some() || self.capture.is_some() {
             return true;
         }
         let post = input::post_access();
@@ -536,8 +533,8 @@ impl PowerTaskApp {
             .map(|s| s.to_string_lossy().to_string())
             .unwrap_or_else(|| path.display().to_string());
 
-        // Import a recording embedded in a compiled TinyTask 1.77 .exe.
-        if let Some(events) = recording::extract_compiled_tinytask_events(&data) {
+        // Import a recording embedded in a compiled Windows .exe.
+        if let Some(events) = recording::extract_compiled_windows_events(&data) {
             self.events = events;
             self.current_path = Some(path);
             self.display_title = title;
@@ -546,7 +543,7 @@ impl PowerTaskApp {
 
         let invalid = recording::recording_looks_invalid(&data);
         let events = recording::parse_recording(&data);
-        // TinyTask frees the old recording before validating the new one.
+        // The old recording is freed before the new one is validated.
         self.events.clear();
         if invalid {
             self.alert_confirm(
@@ -604,7 +601,7 @@ impl PowerTaskApp {
             return;
         }
         let mut dlg = self.new_file_dialog()
-            .add_filter("TinyTask Recording (*.rec; *.exe)", &["rec", "exe"])
+            .add_filter("PowerTask Recording (*.rec; *.exe)", &["rec", "exe"])
             .add_filter("All Files", &["*"]);
         if let Some(parent) = self.current_path.as_ref().and_then(|p| p.parent()) {
             if parent.is_dir() {
@@ -645,7 +642,7 @@ impl PowerTaskApp {
             return;
         }
         let mut dlg = self.new_file_dialog()
-            .add_filter("TinyTask Program (*.exe)", &["exe"])
+            .add_filter("Windows Program (*.exe)", &["exe"])
             .add_filter("All Files", &["*"])
             .set_file_name(self.base_save_name("exe", "PowerTask Recording.exe"));
         if let Some(parent) = self.current_path.as_ref().and_then(|p| p.parent()) {
@@ -702,7 +699,7 @@ impl PowerTaskApp {
             append_extension(&mut target, "exe");
         }
         let loops = self.loops.max(1);
-        match recording::write_compiled_tinytask_exe(&target, &self.events, self.speed, loops) {
+        match recording::write_compiled_windows_exe(&target, &self.events, self.speed, loops) {
             Ok(info) => {
                 // Only adopt the exported file as the current document once it
                 // was actually written.
@@ -990,8 +987,8 @@ impl PowerTaskApp {
                     }
                     _ => {
                         let msg = if down { WM_KEYDOWN } else { WM_KEYUP };
-                        // Same encoding as TinyTask: wparam = (scan << 8) | vk,
-                        // lparam = scan code from MapVirtualKeyA(vk, 0).
+                        // Legacy .rec encoding: wparam = (scan << 8) | vk,
+                        // lparam = US scan code for the virtual key.
                         let (wparam, lparam) = input::key_event_words(vk);
                         out = Some((msg, wparam, lparam));
                     }
@@ -1230,21 +1227,21 @@ impl PowerTaskApp {
             }
             CMD_WEBSITE => {
                 let ok = std::process::Command::new("/usr/bin/open")
-                    .arg("https://www.tinytask.net")
+                    .arg(WEBSITE_URL)
                     .status()
                     .map(|s| s.success())
                     .unwrap_or(false);
                 if !ok {
                     self.alert_error(
-                        "Unable to Open Website",
-                        "Unable to connect to \u{201c}www.tinytask.net\u{201d}.",
+                        "Unable to Open GitHub",
+                        "Unable to open \u{201c}github.com/fastdemo/powertask\u{201d}.",
                     );
                 }
             }
             CMD_ABOUT => {
                 self.alert_info(
-                    "PowerTask 1.77",
-                    "A native macOS fork of TinyTask 1.77.\n\nOriginal TinyTask \u{00a9} 2019, All Rights Reserved.\nBuild Date:  Nov 4 2019 @ 03:40:02\n\nhttps://www.tinytask.net\n\nRebuilt for macOS in Rust.",
+                    "PowerTask",
+                    "A powerful macro recorder for macOS, written in Rust.\n\nGitHub: https://github.com/fastdemo/powertask\n\nMade with love by @fastdemo <3",
                 );
             }
             0x800f => {
@@ -1468,7 +1465,7 @@ mod tests {
     }
 
     #[test]
-    fn export_report_uses_kb_and_mb_like_tinytask() {
+    fn export_report_uses_kb_and_mb_units() {
         let body = PowerTaskApp::export_report_body(Path::new("/tmp/Macro.exe"), 39_932, 0, 1);
         assert!(body.contains("\u{201c}/tmp/Macro.exe\u{201d}   (38 KB)"), "{body}");
         assert!(body.contains("Execution Speed:   1\u{00d7}"), "{body}");

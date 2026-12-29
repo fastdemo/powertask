@@ -3,13 +3,13 @@ use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use crate::assets::{APP_ICON_ICNS, TINYTASK_BASE_EXE, TINYTASK_BASE_EXE_LEN};
+use crate::assets::{APP_ICON_ICNS, WINDOWS_BASE_EXE, WINDOWS_BASE_EXE_LEN};
 use crate::model::Event;
 use crate::settings::bundle_contents_dir;
 
 pub const COMPILED_MAGIC: &[u8; 8] = b"PWRMAC01";
 pub const COMPILED_HEADER_LEN: usize = 32;
-pub const TINYTASK_EVENTS_OFFSET: usize = TINYTASK_BASE_EXE_LEN;
+pub const WINDOWS_EVENTS_OFFSET: usize = WINDOWS_BASE_EXE_LEN;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CompiledRecording {
@@ -27,7 +27,7 @@ pub struct CompileInfo {
 }
 
 #[derive(Clone, Debug)]
-pub struct TinytaskExeInfo {
+pub struct WindowsExeInfo {
     pub path: PathBuf,
     pub total_bytes: u64,
     pub speed: i32,
@@ -77,7 +77,7 @@ pub fn trim_recording_end(events: &mut Vec<Event>, main_hwnd_tag: u32) {
 }
 
 // ---------------------------------------------------------------------------
-// TinyTask-compatible compiled Windows .exe (the original Export feature)
+// Compiled Windows .exe export (the "Export Windows Program" feature)
 // ---------------------------------------------------------------------------
 
 fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
@@ -88,7 +88,7 @@ fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
 }
 
 fn five_digit(value: i32) -> Result<[u8; 5], String> {
-    // TinyTask's wsprintfA("%05d") produces at least five characters. Values
+    // The attribute fields are fixed-width five-digit decimal numbers; values
     // that would not fit five characters are never produced by the UI.
     if value < 0 {
         return Err(format!("negative compile attribute {value}"));
@@ -104,30 +104,29 @@ fn five_digit(value: i32) -> Result<[u8; 5], String> {
     Ok(out)
 }
 
-/// Builds a standalone Windows `.exe` exactly like TinyTask 1.77's `.exe`
-/// compiler:
-///   1. copy the 36,352-byte TinyTask 1.77 executable;
+/// Builds a standalone Windows `.exe` from the bundled Windows base program:
+///   1. copy the 36,352-byte base executable;
 ///   2. replace every `@@@@@` placeholder with the 5-digit loop count;
 ///   3. replace every `$$$$$` placeholder with the 5-digit playback speed;
 ///   4. zero the PE checksum at PE header + 0x58;
 ///   5. append the raw 20-byte recording events.
 ///
-/// The result runs on real Windows under the original TinyTask logic and is
-/// byte-level compatible with executables exported by TinyTask 1.77.
-pub fn build_compiled_tinytask_exe(
+/// The result runs on real Windows and is byte-level compatible with
+/// executables produced by the classic macro compiler.
+pub fn build_compiled_windows_exe(
     events: &[Event],
     speed: i32,
     loops: u32,
 ) -> Result<Vec<u8>, String> {
-    if TINYTASK_BASE_EXE.len() != TINYTASK_BASE_EXE_LEN {
-        return Err("embedded TinyTask base executable is missing or malformed".to_string());
+    if WINDOWS_BASE_EXE.len() != WINDOWS_BASE_EXE_LEN {
+        return Err("embedded Windows base executable is missing or malformed".to_string());
     }
     if events.is_empty() {
         return Err("nothing recorded".to_string());
     }
-    let mut buf = TINYTASK_BASE_EXE.to_vec();
-    // TinyTask's loop count field is five digits wide; values above 99999
-    // cannot be represented in a compiled program.
+    let mut buf = WINDOWS_BASE_EXE.to_vec();
+    // The loop count field is five digits wide; values above 99999 cannot be
+    // represented in a compiled program.
     let loops_patch = five_digit(loops.clamp(1, 99999) as i32)?;
     let speed_patch = five_digit(speed)?;
 
@@ -146,28 +145,28 @@ pub fn build_compiled_tinytask_exe(
             buf[pe + 0x58..pe + 0x5c].fill(0);
         }
     } else {
-        return Err("embedded TinyTask base has no PE header".to_string());
+        return Err("embedded Windows base has no PE header".to_string());
     }
 
     buf.extend_from_slice(&encode_recording(events));
     Ok(buf)
 }
 
-pub fn write_compiled_tinytask_exe(
+pub fn write_compiled_windows_exe(
     target: &Path,
     events: &[Event],
     speed: i32,
     loops: u32,
-) -> Result<TinytaskExeInfo, String> {
+) -> Result<WindowsExeInfo, String> {
     let loops = loops.max(1);
-    let data = build_compiled_tinytask_exe(events, speed, loops)?;
+    let data = build_compiled_windows_exe(events, speed, loops)?;
     if let Ok(meta) = std::fs::symlink_metadata(target) {
         if meta.is_dir() {
             return Err(format!("target is a directory: {}", target.display()));
         }
     }
     std::fs::write(target, &data).map_err(|e| e.to_string())?;
-    Ok(TinytaskExeInfo {
+    Ok(WindowsExeInfo {
         path: target.to_path_buf(),
         total_bytes: data.len() as u64,
         speed,
@@ -175,55 +174,56 @@ pub fn write_compiled_tinytask_exe(
     })
 }
 
-/// True when `prefix` is the TinyTask 1.77 base executable, allowing exactly
-/// the bytes its compiler rewrites: the `@@@@@` loop and `$$$$$` speed
+/// True when `prefix` is the bundled Windows base executable, allowing exactly
+/// the bytes the exporter rewrites: the `@@@@@` loop and `$$$$$` speed
 /// placeholders plus the PE OptionalHeader.CheckSum field.
-fn tinytask_base_matches(prefix: &[u8]) -> bool {
-    if TINYTASK_BASE_EXE.len() != TINYTASK_BASE_EXE_LEN || prefix.len() < TINYTASK_BASE_EXE_LEN {
+fn windows_base_matches(prefix: &[u8]) -> bool {
+    if WINDOWS_BASE_EXE.len() != WINDOWS_BASE_EXE_LEN || prefix.len() < WINDOWS_BASE_EXE_LEN {
         return false;
     }
     let mut ranges: Vec<(usize, usize)> = Vec::new();
     for pattern in [&b"@@@@@"[..], &b"$$$$$"[..]] {
         let mut cursor = 0usize;
-        while let Some(rel) = find_subslice(&TINYTASK_BASE_EXE[cursor..], pattern) {
+        while let Some(rel) = find_subslice(&WINDOWS_BASE_EXE[cursor..], pattern) {
             let at = cursor + rel;
             ranges.push((at, at + pattern.len()));
             cursor = at + pattern.len();
         }
     }
-    if let Some(pe) = find_subslice(TINYTASK_BASE_EXE, b"PE\0\0") {
-        if pe + 0x5c <= TINYTASK_BASE_EXE_LEN {
+    if let Some(pe) = find_subslice(WINDOWS_BASE_EXE, b"PE\0\0") {
+        if pe + 0x5c <= WINDOWS_BASE_EXE_LEN {
             ranges.push((pe + 0x58, pe + 0x5c));
         }
     }
     ranges.sort_unstable();
     let mut pos = 0usize;
     for (start, end) in ranges {
-        if start > pos && prefix[pos..start] != TINYTASK_BASE_EXE[pos..start] {
+        if start > pos && prefix[pos..start] != WINDOWS_BASE_EXE[pos..start] {
             return false;
         }
         pos = pos.max(end);
     }
-    pos >= TINYTASK_BASE_EXE_LEN || prefix[pos..TINYTASK_BASE_EXE_LEN] == TINYTASK_BASE_EXE[pos..]
+    pos >= WINDOWS_BASE_EXE_LEN || prefix[pos..WINDOWS_BASE_EXE_LEN] == WINDOWS_BASE_EXE[pos..]
 }
 
-/// Recognizes an executable produced by TinyTask's `.exe` compiler (including
-/// those exported by PowerTask) and extracts its appended recording. Enables
-/// "Open" to import real TinyTask compiled programs.
-pub fn extract_compiled_tinytask_events(data: &[u8]) -> Option<Vec<Event>> {
-    if data.len() <= TINYTASK_EVENTS_OFFSET {
+/// Recognizes an executable produced by the `.exe` exporter (including those
+/// exported by PowerTask) and extracts its appended recording. Enables "Open"
+/// to import compiled Windows macro programs.
+pub fn extract_compiled_windows_events(data: &[u8]) -> Option<Vec<Event>> {
+    if data.len() <= WINDOWS_EVENTS_OFFSET {
         return None;
     }
-    let tail = &data[TINYTASK_EVENTS_OFFSET..];
+    let tail = &data[WINDOWS_EVENTS_OFFSET..];
     // Any message sequence can be the start of a compiled macro (for example,
     // a recording that begins with a left click), so unlike `.rec` validation
     // there is no first-byte check here.
     if tail.len() < Event::SIZE || tail.len() % Event::SIZE != 0 {
         return None;
     }
-    // Only import executables that really are TinyTask 1.77 programs with
-    // appended events; arbitrary MZ files must not be mistaken for macros.
-    if !tinytask_base_matches(&data[..TINYTASK_BASE_EXE_LEN]) {
+    // Only import executables that really are built on the bundled Windows base
+    // program with appended events; arbitrary MZ files must not be mistaken for
+    // macros.
+    if !windows_base_matches(&data[..WINDOWS_BASE_EXE_LEN]) {
         return None;
     }
     Some(parse_recording(tail))
@@ -322,8 +322,8 @@ fn info_plist(name: &str, bundle_id: &str) -> String {
     <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
     <key>CFBundleName</key><string>{name}</string>
     <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleShortVersionString</key><string>1.77</string>
-    <key>CFBundleVersion</key><string>1.77</string>
+    <key>CFBundleShortVersionString</key><string>1.0.0</string>
+    <key>CFBundleVersion</key><string>1.0.0</string>
     <key>LSMinimumSystemVersion</key><string>11.0</string>
     <key>LSUIElement</key><true/>
     <key>NSHighResolutionCapable</key><true/>
@@ -522,16 +522,16 @@ mod tests {
     }
 
     #[test]
-    fn compiled_tinytask_exe_is_byte_compatible() {
-        assert_eq!(TINYTASK_BASE_EXE.len(), 36352);
-        assert!(find_subslice(TINYTASK_BASE_EXE, b"@@@@@").is_some());
-        assert!(find_subslice(TINYTASK_BASE_EXE, b"$$$$$").is_some());
+    fn compiled_windows_exe_is_byte_compatible() {
+        assert_eq!(WINDOWS_BASE_EXE.len(), 36352);
+        assert!(find_subslice(WINDOWS_BASE_EXE, b"@@@@@").is_some());
+        assert!(find_subslice(WINDOWS_BASE_EXE, b"$$$$$").is_some());
         let events = vec![
             Event::new(WM_MOUSEMOVE, 100, 200, 10, 0),
             Event::new(WM_LBUTTONDOWN, 100, 200, 20, 0),
             Event::new(WM_LBUTTONDOWN + 1, 100, 200, 30, 0),
         ];
-        let exe = build_compiled_tinytask_exe(&events, 2, 3).unwrap();
+        let exe = build_compiled_windows_exe(&events, 2, 3).unwrap();
         assert_eq!(exe.len(), 36352 + 3 * 20);
         assert!(exe.starts_with(b"MZ"));
         assert!(find_subslice(&exe[..36352], b"@@@@@").is_none());
@@ -541,40 +541,40 @@ mod tests {
         let pe = find_subslice(&exe, b"PE\0\0").unwrap();
         assert_eq!(&exe[pe + 0x58..pe + 0x5c], &[0, 0, 0, 0]);
         assert_eq!(&exe[36352..], &encode_recording(&events)[..]);
-        assert_eq!(extract_compiled_tinytask_events(&exe), Some(events));
+        assert_eq!(extract_compiled_windows_events(&exe), Some(events));
 
         // A compiled macro may start with a mouse click (non-zero first byte).
         let mouse_first = vec![
             Event::new(WM_LBUTTONDOWN, 10, 20, 0, 1),
             Event::new(crate::model::WM_LBUTTONUP, 10, 20, 30, 1),
         ];
-        let exe = build_compiled_tinytask_exe(&mouse_first, 1, 2).unwrap();
-        assert_eq!(extract_compiled_tinytask_events(&exe), Some(mouse_first));
+        let exe = build_compiled_windows_exe(&mouse_first, 1, 2).unwrap();
+        assert_eq!(extract_compiled_windows_events(&exe), Some(mouse_first));
     }
 
     #[test]
     fn uncompiled_exe_is_not_a_recording() {
-        assert_eq!(extract_compiled_tinytask_events(TINYTASK_BASE_EXE), None);
+        assert_eq!(extract_compiled_windows_events(WINDOWS_BASE_EXE), None);
     }
 
     #[test]
     fn arbitrary_mz_file_with_tail_is_not_a_compiled_macro() {
         // 36,352 bytes of anything starting with "MZ" plus a valid-looking
-        // 20-byte tail must not be imported as a TinyTask program.
-        let mut fake = vec![0u8; TINYTASK_EVENTS_OFFSET];
+        // 20-byte tail must not be imported as a compiled macro program.
+        let mut fake = vec![0u8; WINDOWS_EVENTS_OFFSET];
         fake[0..2].copy_from_slice(b"MZ");
         fake.extend_from_slice(&[0u8; 20]);
-        assert_eq!(extract_compiled_tinytask_events(&fake), None);
+        assert_eq!(extract_compiled_windows_events(&fake), None);
         // Even a copy of the base whose code section was altered is rejected.
-        let mut tampered = TINYTASK_BASE_EXE.to_vec();
+        let mut tampered = WINDOWS_BASE_EXE.to_vec();
         tampered[0x500] ^= 0xff;
         tampered.extend_from_slice(&[0u8; 20]);
-        assert_eq!(extract_compiled_tinytask_events(&tampered), None);
+        assert_eq!(extract_compiled_windows_events(&tampered), None);
         // The untouched base header with a valid tail is accepted.
-        let mut good = TINYTASK_BASE_EXE.to_vec();
+        let mut good = WINDOWS_BASE_EXE.to_vec();
         good.extend_from_slice(&encode_recording(&[Event::new(WM_LBUTTONDOWN, 5, 6, 7, 1)]));
         assert_eq!(
-            extract_compiled_tinytask_events(&good),
+            extract_compiled_windows_events(&good),
             Some(vec![Event::new(WM_LBUTTONDOWN, 5, 6, 7, 1)])
         );
     }
@@ -582,12 +582,12 @@ mod tests {
     #[test]
     fn compile_clamps_loops_and_preserves_layout() {
         let events = vec![Event::new(WM_LBUTTONDOWN, 10, 20, 0, 1)];
-        let exe = build_compiled_tinytask_exe(&events, 100, u32::MAX).unwrap();
-        assert_eq!(exe.len(), TINYTASK_EVENTS_OFFSET + 20);
-        assert!(find_subslice(&exe[..TINYTASK_EVENTS_OFFSET], b"99999").is_some());
-        assert_eq!(extract_compiled_tinytask_events(&exe), Some(events.clone()));
-        assert!(build_compiled_tinytask_exe(&[], 0, 1).is_err());
-        assert!(build_compiled_tinytask_exe(&events, -1, 1).is_err());
+        let exe = build_compiled_windows_exe(&events, 100, u32::MAX).unwrap();
+        assert_eq!(exe.len(), WINDOWS_EVENTS_OFFSET + 20);
+        assert!(find_subslice(&exe[..WINDOWS_EVENTS_OFFSET], b"99999").is_some());
+        assert_eq!(extract_compiled_windows_events(&exe), Some(events.clone()));
+        assert!(build_compiled_windows_exe(&[], 0, 1).is_err());
+        assert!(build_compiled_windows_exe(&events, -1, 1).is_err());
     }
 
     #[test]

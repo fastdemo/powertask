@@ -11,8 +11,8 @@ pub struct Settings {
     pub speed_custom: i32,
     pub topmost: bool,
     /// 0 = button labels visible; non-zero = hidden (`12` when toggled in the app).
-    /// Kept compatible with preferences imported from TinyTask.
     pub hide_captions: i32,
+    /// Hotkey choice bytes: 0 = default combo, 1 = F13 (Print Screen), 8 = F8, 12 = F12.
     pub record_key: u8,
     pub play_key: u8,
 }
@@ -86,7 +86,7 @@ impl Settings {
             pairs
                 .iter()
                 .rev()
-                .find(|(sec, k, _)| (sec == "powertask" || sec == "tinytask") && k == key)
+                .find(|(sec, k, _)| sec == "powertask" && k == key)
                 .map(|(_, _, v)| v.clone())
         };
         if let Some(v) = get("window_x") {
@@ -167,7 +167,7 @@ pub fn bundle_contents_dir(exe: &Path) -> Option<PathBuf> {
 /// otherwise a bundled app stores its preferences in
 /// `~/Library/Application Support/PowerTask/PowerTask.ini`. `POWERTASK_INI` wins.
 pub fn default_ini_path() -> PathBuf {
-    if let Some(p) = std::env::var_os("POWERTASK_INI").or_else(|| std::env::var_os("TINYTASK_INI")) {
+    if let Some(p) = std::env::var_os("POWERTASK_INI") {
         return PathBuf::from(p);
     }
     let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("PowerTask"));
@@ -243,7 +243,7 @@ mod tests {
         let p = dir.join("PowerTask.ini");
         std::fs::write(
             &p,
-            "[TinyTask]\r\nspeed=-7\r\nspeed_custom=0\r\nrecord_key=abc\r\nwindow_x=\r\n[Other]\r\nspeed=50\r\n",
+            "[powertask]\r\nspeed=-7\r\nspeed_custom=0\r\nrecord_key=abc\r\nwindow_x=\r\n[Other]\r\nspeed=50\r\n",
         )
         .unwrap();
         let s = Settings::load_from(&p);

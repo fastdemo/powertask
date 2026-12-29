@@ -50,9 +50,8 @@ fn choose_saved_position_in(
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
 
-    // A standalone .app exported by TinyTask contains Resources/recording.dat.
-    // It replays hidden (LSUIElement) and quits when finished, like TinyTask's
-    // compiled Windows executables.
+    // A standalone .app exported from PowerTask contains Resources/recording.dat.
+    // It replays hidden (LSUIElement) and quits when finished.
     let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("PowerTask"));
     if let Some(rec_path) = settings::compiled_recording_path(&exe) {
         if let Some(rec) = recording::load_compiled_recording(&rec_path) {
@@ -85,10 +84,15 @@ fn main() -> ExitCode {
     } else {
         WindowLevel::Normal
     };
-    // Do not pass a runtime `IconData` to eframe: on macOS it calls
-    // `NSApp.setApplicationIconImage` with a 1x raster, overriding the crisp
-    // multi-resolution PowerTask.icns from the app bundle. With no runtime icon,
-    // macOS uses Info.plist's CFBundleIconFile at every Dock/Finder size.
+    // App icon: the embedded 256 px PNG is passed to eframe as the viewport
+    // icon, which installs it as the live Dock icon (NSApp.applicationIconImage)
+    // on the first frame. Passing it is essential: when `viewport.icon` is
+    // unset, eframe substitutes its own default icon and overwrites the Dock
+    // tile. The bundle's PowerTask.icns still provides the Finder icon.
+    let app_icon = eframe::icon_data::from_png_bytes(crate::assets::APP_ICON_PNG)
+        .ok()
+        .map(std::sync::Arc::new);
+
     let mut viewport = ViewportBuilder::default()
         .with_title("PowerTask")
         .with_inner_size([content.x, content.y])
@@ -101,6 +105,9 @@ fn main() -> ExitCode {
         .with_active(true)
         .with_taskbar(true)
         .with_window_level(level);
+    if let Some(icon) = app_icon {
+        viewport = viewport.with_icon(icon);
+    }
     if capture.is_some() {
         viewport = viewport.with_position(pos2(100.0, 100.0));
     } else if let Some(pos) = saved_pos {
