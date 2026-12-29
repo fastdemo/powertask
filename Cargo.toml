@@ -1,0 +1,29 @@
+[package]
+name = "powertask"
+version = "1.77.0"
+edition = "2024"
+description = "PowerTask — a native macOS macro recorder in Rust, forked from TinyTask 1.77"
+license = "Apache-2.0"
+repository = "https://github.com/fastdemo/powertask"
+
+[[bin]]
+name = "PowerTask"
+path = "src/main.rs"
+
+[dependencies]
+eframe = { version = "0.38.1", default-features = false, features = ["glow", "default_fonts"] }
+rfd = "0.18.0"
+image = { version = "0.25", default-features = false, features = ["bmp", "png"] }
+objc2 = "0.6"
+objc2-foundation = "0.3"
+objc2-app-kit = "0.3"
+block2 = "0.6"
+dispatch2 = "0.3"
+raw-window-handle = "0.6"
+
+[profile.release]
+opt-level = 2
+lto = "thin"
+strip = true
+codegen-units = 1
+panic = "abort"
